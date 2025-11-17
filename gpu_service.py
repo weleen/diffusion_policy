@@ -1,24 +1,16 @@
-import base64
-import io
+import json
 import os
+import re
+import time
 from functools import lru_cache
-from pathlib import Path
-from typing import List, Tuple, Dict
-import copy
 
 import numpy as np
-import pydantic
-from PIL import Image
+import torch
+from diffusion_policy.dataset.tcl_dataset import TCLDatasetHDF5, TCLImageDataset
 from fastapi import FastAPI
 
-import json
-import torch
-from torchvision.transforms import transforms
-
-from diffusion_policy.dataset.tcl_dataset import TCLImageDataset, TCLDatasetHDF5
 # from robokit.service.service_connector import ServiceConnector
 from robokit.connects.protocols import StepRequestFromEvaluator, StepRequestFromPolicy
-
 
 """ How to use me?
 conda activate robodiff
@@ -29,7 +21,7 @@ CUDA_VISIBLE_DEVICES=6 uvicorn gpu_service:gpu_app --port 6070
 gpu_app = FastAPI()
 max_cache_action = 16
 
-log_time = "2025.11.08-10.25.33"
+log_time = "2025.11.08-10.27.18"  # TODO: set to the actual path
 w_idx = -1
 
 map_time_to_dataset = {
@@ -57,7 +49,11 @@ else:
     dataset_dir = dataset_name
     print(f"[Warning] Using {dataset_name} for log_time={log_time}.")
 
-with open(f"/home/geyuan/datasets/TCL/{dataset_dir}/statistics.json", 'r') as json_file:
+
+with open(
+    f"/mnt/dongxu-fs1/data-ssd/yiming/project/MyProjects/RobotRT/datasets/TCL/{dataset_dir}/statistics.json",
+    "r",
+) as json_file:
     # statistics = json.load(json_file)
     # data_min = torch.from_numpy(np.array(statistics['min']))
     # data_max = torch.from_numpy(np.array(statistics['max']))
@@ -67,24 +63,34 @@ with open(f"/home/geyuan/datasets/TCL/{dataset_dir}/statistics.json", 'r') as js
     dataset_action_min = np.array(dataset_stats["rel_actions"]["min"])
     dataset_action_max = np.array(dataset_stats["rel_actions"]["max"])
 
-    data_root = f"/home/geyuan/datasets/TCL/{dataset_dir}"
-    h5_path = f"/home/geyuan/datasets/TCL/hdf5/{dataset_dir}_240p.h5"
+    data_root = (
+        f"/mnt/dongxu-fs1/data-ssd/yiming/project/MyProjects/RobotRT/datasets/TCL/{dataset_dir}"
+    )
+    h5_path = f"/mnt/dongxu-fs1/data-ssd/yiming/project/MyProjects/RobotRT/datasets/TCL/hdf5/{dataset_dir}_240p.h5"
     tcl_hdf5_dataset = TCLDatasetHDF5(
-        data_root, h5_path,
+        data_root,
+        h5_path,
         use_extracted=True,
-        load_keys=["rel_actions", "primary_rgb", "gripper_rgb", "robot_obs", "language_text", "force_torque"]
+        load_keys=[
+            "rel_actions",
+            "primary_rgb",
+            "gripper_rgb",
+            "robot_obs",
+            "language_text",
+            "force_torque",
+        ],
     )
     all_force_torques = tcl_hdf5_dataset.dsets["force_torque"]
 
     # Calculate p01 and p99 for force_torque if available
-    if 'force_torque' in dataset_stats:
+    if "force_torque" in dataset_stats:
         # Calculate p01 (1%) and p99 (99%) quantiles along the sample dimension (axis=0)
         p01 = np.quantile(all_force_torques, q=0.01, axis=0)
         p99 = np.quantile(all_force_torques, q=0.99, axis=0)
 
         # Add the calculated quantiles to the merged statistics dictionary
-        dataset_stats['force_torque']['p01'] = p01
-        dataset_stats['force_torque']['p99'] = p99
+        dataset_stats["force_torque"]["p01"] = p01
+        dataset_stats["force_torque"]["p99"] = p99
 
 
 # class StepRequestWithObservation(pydantic.BaseModel):
@@ -100,14 +106,15 @@ def get_agent(device: str):
     # model = DebugModel(sleep_duration=100)
     ## Op2. Replay model, load action data and sleep
     # model = ReplayModel(sleep_duration=25,
-    #                     replay_root="/home/geyuan/datasets/TCL/collected_data")
+    #                     replay_root="/mnt/dongxu-fs1/data-ssd/yiming/project/MyProjects/RobotRT/datasets/TCL/collected_data")
 
     import hydra
     from omegaconf import OmegaConf
 
     # 1. Load hydra config
-    train_dir = f"/home/geyuan/code/dp23rss_fork/data/outputs/{log_time}_train_diffusion_transformer_hybrid_pusht_images"
-    train_dir = train_dir.replace('-', '/')
+    train_dir = rf"/mnt/dongxu-fs1/data-hdd/geyuan/code/dp23rss_fork/data/outputs/{log_time}_train_diffusion_transformer_hybrid_pusht_images"  # TODO: set to the actual path
+
+    train_dir = re.sub(r"(\d+)-(\d+)", r"\1/\2", train_dir)
     hydra_config_path = os.path.join(train_dir, ".hydra/config.yaml")
     hydra_config = OmegaConf.load(hydra_config_path)
     model = hydra.utils.instantiate(hydra_config.policy)
@@ -119,8 +126,8 @@ def get_agent(device: str):
     weight_paths.sort()
     print(weight_paths)
     weight_path = os.path.join(train_dir, "checkpoints", weight_paths[w_idx])
-    weight = torch.load(weight_path, map_location="cpu", weights_only=False)['state_dicts']
-    weight = weight['model']
+    weight = torch.load(weight_path, map_location="cpu", weights_only=False)["state_dicts"]
+    weight = weight["model"]
     # for k, v in weight.items():
     #     print(k, v.shape)
 
@@ -146,17 +153,21 @@ def model_init():
 
 @gpu_app.get("/reset")
 def model_reset():
-    agent, image_shape, _ = get_agent("cuda")
+    agent, hydra_config, _ = get_agent("cuda")
     agent.reset()
     return {"max_cache_action": max_cache_action}
 
 
 @gpu_app.post("/step")
 def model_step(step_request: StepRequestFromEvaluator):
+    # Record total start time
+    total_start_time = time.time()
+
     agent, hydra_config, weight_path = get_agent("cuda")  # shape:[C,H,W]
     print("[gpu_service] Using cached ckpt from: None. Model type:", type(agent), weight_path)
 
     # 1. Decode observation from received request
+    preprocess_start_time = time.time()
     image_shape = hydra_config.image_shape
 
     # [] Parse input observation
@@ -167,7 +178,7 @@ def model_step(step_request: StepRequestFromEvaluator):
     tcp_state = step_data["tcp_state"]  # (B,Ts,D+6) float32 or None, NOTE: includes force data
 
     B, Ts, D_plus6 = tcp_state.shape
-    gt_video = torch.from_numpy(gt_video).float() / 127.5 - 1.  # (B,V*Ts,H,W,3), in [-1,1]
+    gt_video = torch.from_numpy(gt_video).float() / 127.5 - 1.0  # (B,V*Ts,H,W,3), in [-1,1]
     gt_view0_B_T_C_H_W = gt_video[:, :Ts].permute(0, 1, 4, 2, 3)  # (B,T,C,H,W)
     gt_view1_B_T_C_H_W = gt_video[:, Ts:].permute(0, 1, 4, 2, 3)  # (B,T,C,H,W)
 
@@ -178,7 +189,7 @@ def model_step(step_request: StepRequestFromEvaluator):
 
     # Norm input states
     force_B_T_D = TCLImageDataset.norm_state_or_force(
-        force_B_T_D, norm_type="quantile", meta_data=dataset_stats['force_torque']
+        force_B_T_D, norm_type="quantile", meta_data=dataset_stats["force_torque"]
     )
 
     # joint_state = torch.from_numpy(np.array(joint_state)).to("cuda").unsqueeze(0)  # (B,T,6)
@@ -233,22 +244,34 @@ def model_step(step_request: StepRequestFromEvaluator):
         if "gripper" in hydra_config.shape_meta["obs"]:
             obs_dict["gripper"] = gripper_img
 
+    # Synchronize GPU before inference timing
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    preprocess_time = time.time() - preprocess_start_time
+
     # cond = {
     #     "lang_text": instruction_text,
     #     "proprioception": joint_state,
     # }
 
     # 3.a Model inference
+    inference_start_time = time.time()
     # action_idx = agent.infer_frame_idx % max_cache_action
     # if action_idx == 0:
     with torch.no_grad():  # always enter
-        action = agent.predict_action(obs_dict)['action_pred']
+        action = agent.predict_action(obs_dict)["action_pred"]
         action = action[0, :]  # remove batch_dim, (T,D)
 
+    # Synchronize GPU to ensure inference is complete
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    inference_time = time.time() - inference_start_time
+
     # 3.b Postprocess
+    postprocess_start_time = time.time()
     # print(action.shape, action.min(dim=0)[0], action.max(dim=0)[0])
     action = (action * 0.5 + 0.5).cpu()  # in [0,1]
-    action = action.clamp(0., 1.)
+    action = action.clamp(0.0, 1.0)
     action = action * (dataset_action_max - dataset_action_min) + dataset_action_min
     # # print(action.shape, action.min(dim=0), action.max(dim=0))
     # agent.cache_action = action
@@ -278,11 +301,25 @@ def model_step(step_request: StepRequestFromEvaluator):
     out_action = cache_action[None, :, :].numpy()  # (1,T,D)
     print("[DEBUG] gpu_service output action shape:", out_action.shape)
     request_to_evaluator = StepRequestFromPolicy.encode_from_raw(action=out_action)
+    postprocess_time = time.time() - postprocess_start_time
+
+    # Calculate total time
+    total_time = time.time() - total_start_time
+
+    # Print timing statistics
+    print(
+        f"[TIMING] Frame {agent.infer_frame_idx}: "
+        f"预处理={preprocess_time * 1000:.2f}ms, "
+        f"推理={inference_time * 1000:.2f}ms, "
+        f"后处理={postprocess_time * 1000:.2f}ms, "
+        f"总计={total_time * 1000:.2f}ms "
+        f"(FPS={1.0 / total_time:.2f})"
+    )
+
     return request_to_evaluator.model_dump(mode="json")
 
 
 if __name__ == "__main__":
-    import time
     agent = get_agent("cuda")
 
     zero_rgb = np.zeros((2, 480, 848, 3), dtype=np.uint8)  # (T,H,W,C)
@@ -291,6 +328,6 @@ if __name__ == "__main__":
         primary_rgb=ServiceConnector.img_np_to_base64(zero_rgb),
         gripper_rgb=ServiceConnector.img_np_to_base64(zero_rgb),
         instruction="none",
-        joint_state=[[0.] * 6] * 2,
+        joint_state=[[0.0] * 6] * 2,
     )
     pred_action = model_step(debug_request)
