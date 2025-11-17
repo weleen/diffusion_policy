@@ -288,6 +288,10 @@ class DiffusionTransformerHybridImagePolicy(BaseImagePolicy):
         print(f"[DiffusionTransformerHybridImagePolicy] Loaded pretrained_ckpt (use_ema={use_ema}) "
               f"from: {self.pretrained_ckpt}")
     
+    def reset(self):
+        self.infer_frame_idx = 0
+        self.cached_action = None
+
     # ========= inference  ============
     def conditional_sample(self, 
             condition_data, condition_mask,

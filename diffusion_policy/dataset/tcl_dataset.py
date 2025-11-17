@@ -4,8 +4,7 @@ import numpy as np
 import torch
 from torchvision.transforms import transforms
 
-from robokit.datasets.tcl_datasets import TCLDataset, TCLDatasetHDF5
-from robokit.debug_utils.printer import print_batch
+from robokit.data.tcl_datasets import TCLDataset, TCLDatasetHDF5
 
 from diffusion_policy.dataset.base_dataset import BaseImageDataset
 from diffusion_policy.model.common.normalizer import LinearNormalizer, EmptyNormalizer
@@ -26,7 +25,6 @@ class TCLImageDataset(BaseImageDataset):
                  seed: int = 42,
                  val_ratio: float = 0.02,
                  max_train_episodes: int = 90,
-                 transform_color_jitter: bool = True,
                  # RoboKit Dataset
                  h5_path: str = None,
                  use_h5: bool = False,
@@ -45,8 +43,7 @@ class TCLImageDataset(BaseImageDataset):
             self.tcl_dataset = TCLDatasetHDF5(
                 data_root, h5_path,
                 use_extracted=True, load_keys=self.load_keys)
-        print("[DEBUG] type of tcl_dataset:", type(self.tcl_dataset))
-        self.data_meta = self.tcl_dataset.load_meta_from_json(os.path.join(data_root, "statistics.json"))
+        self.data_meta = self.tcl_dataset.load_statistics_from_json(os.path.join(data_root, "statistics.json"))
         self.all_rel_actions = self.tcl_dataset.extracted_data["rel_actions"]
         self.all_force_torques = self.tcl_dataset.dsets["force_torque"]
         self.dataset_stats = self.data_meta["stats"]  # key: `rel_actions`, `robot_obs`, `force_torque`
@@ -89,19 +86,17 @@ class TCLImageDataset(BaseImageDataset):
         self.force_torque_shape = shape_meta["obs"]["force_torque"]["shape"] if "force_torque" in shape_meta["obs"] else None
         self.action_shape = shape_meta["action"]["shape"]   # [7,]
         obs_image_wh_ratio = float(self.obs_image_shape[2]) / float(self.obs_image_shape[1])  # wh 4:3=16:12=12:9
-        transform_list = [
+        self.obs_image_transform = transforms.Compose([
             transforms.ToPILImage(),  # wh 16:9
             transforms.Resize(self.obs_image_shape[1:]),
-        ]
-        if transform_color_jitter:
             # transforms.RandomResizedCrop(size=self.obs_image_shape[1:], scale=(0.68, 0.82),  # 12/16=0.75
             #                              ratio=(0.9 * obs_image_wh_ratio, 1.1 * obs_image_wh_ratio)),  # not using this would be better?
-            transform_list.append(transforms.ColorJitter(brightness=0.05,
+            transforms.ColorJitter(brightness=0.05,
                 contrast=0.05,
                 saturation=0.05,
-                hue=0.05))
-        transform_list.append(transforms.ToTensor())
-        self.obs_image_transform = transforms.Compose(transform_list)  # Similar augmentation params with OCTO
+                hue=0.05),
+            transforms.ToTensor(),
+        ])  # Similar augmentation params with OCTO
 
         print(f"[diffusion_policy.dataset.TCLImageDataset] dataset loaded, "
               f"action_min={self.dataset_action_min}, action_max={self.dataset_action_max}")

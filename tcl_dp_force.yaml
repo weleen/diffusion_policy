@@ -128,7 +128,7 @@ policy:
   p_drop_emb: 0.0
   shape_meta: ${shape_meta}
   time_as_cond: true
-image_shape: &image_shape [3, 240, 320] # 
+image_shape: &image_shape [3, 240, 320]
 shape_meta: &shape_meta  # [WARNING]: the order of shape_meta is very important!!!
   # acceptable types: rgb, low_dim
   obs:
@@ -141,7 +141,7 @@ shape_meta: &shape_meta  # [WARNING]: the order of shape_meta is very important!
     joint_state:
       shape: [6]
       type: low_dim
-    force:  # will load `force_torque` from dataset # 
+    force:  # will load `force_torque` from dataset
       shape: [6]
       type: low_dim
 
@@ -158,17 +158,17 @@ task:
     seed: 42
     val_ratio: 0.02
     # Task [1]
-#    data_root: "/mnt/dongxu-fs1/data-ssd/yiming/project/MyProjects/RobotRT/datasets/TCL/1024_sweep_bean/"
-#    h5_path: "/mnt/dongxu-fs1/data-ssd/yiming/project/MyProjects/RobotRT/datasets/TCL/hdf5/1024_sweep_bean_240p.h5"
+#    data_root: "/home/geyuan/local_soft/TCL/1024_sweep_bean/"
+#    h5_path: "/home/geyuan/local_soft/TCL/hdf5/1024_sweep_bean_240p.h5"
     # Task [2]
-#    data_root: "/mnt/dongxu-fs1/data-ssd/yiming/project/MyProjects/RobotRT/datasets/TCL/1024_eggs_pick_place/"
-#    h5_path: "/mnt/dongxu-fs1/data-ssd/yiming/project/MyProjects/RobotRT/datasets/TCL/hdf5/1024_eggs_pick_place_240p.h5" # 50%
+#    data_root: "/home/geyuan/local_soft/TCL/1024_eggs_pick_place/"
+#    h5_path: "/home/geyuan/local_soft/TCL/hdf5/1024_eggs_pick_place_240p.h5"
     # Task [3]
-    data_root: "/mnt/dongxu-fs1/data-ssd/yiming/project/MyProjects/RobotRT/datasets/TCL/1024_pour_water" # "/mnt/dongxu-fs1/data-ssd/yiming/project/MyProjects/RobotRT/datasets/TCL/1024_pour_water/"
-    h5_path: "/mnt/dongxu-fs1/data-ssd/yiming/project/MyProjects/RobotRT/datasets/TCL/hdf5/1024_pour_water_240p.h5" # "/mnt/dongxu-fs1/data-ssd/yiming/project/MyProjects/RobotRT/datasets/TCL/hdf5/1024_pour_water_240p.h5"
+    data_root: "/home/geyuan/local_soft/TCL/1024_pour_water/"
+    h5_path: "/home/geyuan/local_soft/TCL/hdf5/1024_pour_water_240p.h5"
     # Task [4]
-#    data_root: "/mnt/dongxu-fs1/data-ssd/yiming/project/MyProjects/RobotRT/datasets/TCL/1024_wipe_white_board/"
-#    h5_path: "/mnt/dongxu-fs1/data-ssd/yiming/project/MyProjects/RobotRT/datasets/TCL/hdf5/1024_wipe_white_board_240p.h5"
+#    data_root: "/home/geyuan/local_soft/TCL/1024_wipe_white_board/"
+#    h5_path: "/home/geyuan/local_soft/TCL/hdf5/1024_wipe_white_board_240p.h5"
     use_h5: true
   dataset_target:  # Target domain
     _target_: diffusion_policy.dataset.pusht_image_dataset.PushTImageDataset
